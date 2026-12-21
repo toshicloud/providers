@@ -108,7 +108,7 @@ pub fn external_model_limit_from(
     provider_id: Option<&str>,
     model_id: &str,
 ) -> Option<ExternalModelLimit> {
-    if !provider_id.is_none_or(|id| id == "claude-agent") {
+    if provider_id.is_some_and(|id| id != "claude-agent") {
         return None;
     }
     let lowered = model_id.trim().to_ascii_lowercase();
