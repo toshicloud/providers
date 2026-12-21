@@ -1,0 +1,10 @@
+{
+  "$why": "a provider's api must be a string",
+  "snapshot": {
+    "acme": {
+      "api": {
+        "url": "https://api.acme.example"
+      }
+    }
+  }
+}

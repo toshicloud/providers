@@ -1,0 +1,14 @@
+{
+  "$why": "a limit must be an integer, not a string",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "input": "100"
+          }
+        }
+      }
+    }
+  }
+}

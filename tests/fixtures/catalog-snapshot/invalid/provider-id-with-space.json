@@ -1,0 +1,6 @@
+{
+  "$why": "a provider id may not hold a space",
+  "snapshot": {
+    "a b": {}
+  }
+}

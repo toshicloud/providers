@@ -1,0 +1,10 @@
+{
+  "$why": "a model key has no pattern",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "org/model:v1": {}
+      }
+    }
+  }
+}

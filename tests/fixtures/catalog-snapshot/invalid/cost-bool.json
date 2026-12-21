@@ -1,0 +1,14 @@
+{
+  "$why": "a cost must be a number, and true is not one",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "cost": {
+            "cache_read": true
+          }
+        }
+      }
+    }
+  }
+}

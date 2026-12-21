@@ -1,0 +1,14 @@
+{
+  "$why": "a limit must be at least 0",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "context": -1
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "$why": "a models.dev provider, with the fields the schema doesn't name (env, doc, tool_call, release_date, cost.reasoning)",
+  "snapshot": {
+    "acme": {
+      "id": "acme",
+      "name": "Acme",
+      "npm": "@ai-sdk/anthropic",
+      "api": "https://api.acme.example",
+      "env": [
+        "ACME_KEY"
+      ],
+      "doc": "https://acme.example/docs",
+      "models": {
+        "m1": {
+          "id": "m1",
+          "name": "Model One",
+          "tool_call": true,
+          "release_date": "2026-01-01",
+          "limit": {
+            "context": 200000,
+            "output": 8192
+          },
+          "cost": {
+            "input": 3,
+            "output": 15,
+            "cache_read": 0.3,
+            "cache_write": 3.75,
+            "reasoning": 15
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

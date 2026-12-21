@@ -1,0 +1,14 @@
+{
+  "$why": "a cost must be at least 0",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "cost": {
+            "input": -0.5
+          }
+        }
+      }
+    }
+  }
+}

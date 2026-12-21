@@ -1,0 +1,14 @@
+{
+  "$why": "a limit must be an integer, not null",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "context": null
+          }
+        }
+      }
+    }
+  }
+}

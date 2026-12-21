@@ -1,0 +1,10 @@
+{
+  "$why": "a model must be an object",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": "Model One"
+      }
+    }
+  }
+}

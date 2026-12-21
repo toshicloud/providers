@@ -1,0 +1,14 @@
+{
+  "$why": "a limit must be at most 2^53: 1e30 is a whole number, and read as an integer it would saturate",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "context": 1e30
+          }
+        }
+      }
+    }
+  }
+}

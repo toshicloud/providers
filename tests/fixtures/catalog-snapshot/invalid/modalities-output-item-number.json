@@ -1,0 +1,17 @@
+{
+  "$why": "a modality must be a string",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "modalities": {
+            "output": [
+              "text",
+              1
+            ]
+          }
+        }
+      }
+    }
+  }
+}

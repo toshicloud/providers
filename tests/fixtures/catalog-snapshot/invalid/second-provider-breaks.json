@@ -1,0 +1,15 @@
+{
+  "$why": "every provider is checked, not only the first",
+  "snapshot": {
+    "acme": {},
+    "zeta": {
+      "models": {
+        "m1": {
+          "cost": {
+            "input": -1
+          }
+        }
+      }
+    }
+  }
+}

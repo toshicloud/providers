@@ -1,0 +1,14 @@
+{
+  "$why": "a cost must be a number",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "cost": {
+            "output": "15"
+          }
+        }
+      }
+    }
+  }
+}

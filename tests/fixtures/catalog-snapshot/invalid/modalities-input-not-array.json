@@ -1,0 +1,14 @@
+{
+  "$why": "a modality list must be an array",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "modalities": {
+            "input": "text"
+          }
+        }
+      }
+    }
+  }
+}

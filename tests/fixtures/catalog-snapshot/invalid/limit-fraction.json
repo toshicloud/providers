@@ -1,0 +1,14 @@
+{
+  "$why": "a limit must be an integer",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "output": 1.5
+          }
+        }
+      }
+    }
+  }
+}

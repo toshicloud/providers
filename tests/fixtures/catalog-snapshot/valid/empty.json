@@ -1,0 +1,4 @@
+{
+  "$why": "an empty snapshot is an object of no providers",
+  "snapshot": {}
+}

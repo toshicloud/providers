@@ -1,0 +1,7 @@
+{
+  "$why": "a provider id may hold letters, digits, dots, underscores and hyphens after its first character",
+  "snapshot": {
+    "a.b_c-9": {},
+    "9z": {}
+  }
+}

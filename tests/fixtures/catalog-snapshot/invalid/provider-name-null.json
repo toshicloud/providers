@@ -1,0 +1,8 @@
+{
+  "$why": "a provider's name must be a string, not null",
+  "snapshot": {
+    "acme": {
+      "name": null
+    }
+  }
+}

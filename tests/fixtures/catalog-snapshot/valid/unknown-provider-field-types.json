@@ -1,0 +1,10 @@
+{
+  "$why": "a provider field the schema doesn't name may be anything",
+  "snapshot": {
+    "acme": {
+      "env": null,
+      "doc": 3,
+      "models": {}
+    }
+  }
+}

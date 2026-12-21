@@ -1,0 +1,12 @@
+{
+  "$why": "a model's name must be a string",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "name": 1
+        }
+      }
+    }
+  }
+}

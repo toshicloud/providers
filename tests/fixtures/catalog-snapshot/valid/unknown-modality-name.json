@@ -1,0 +1,18 @@
+{
+  "$why": "a modality is any string; the reader drops a name it doesn't know",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "modalities": {
+            "input": [
+              "text",
+              "hologram"
+            ],
+            "output": []
+          }
+        }
+      }
+    }
+  }
+}

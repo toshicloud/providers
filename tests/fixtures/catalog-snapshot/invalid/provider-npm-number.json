@@ -1,0 +1,8 @@
+{
+  "$why": "a provider's npm must be a string",
+  "snapshot": {
+    "acme": {
+      "npm": 1
+    }
+  }
+}

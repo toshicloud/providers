@@ -1,0 +1,8 @@
+{
+  "$why": "a provider's models must be an object",
+  "snapshot": {
+    "acme": {
+      "models": []
+    }
+  }
+}

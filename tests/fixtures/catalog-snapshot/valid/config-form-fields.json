@@ -1,0 +1,26 @@
+{
+  "$why": "features, kinds, kind_info and disabled aren't in the schema, so any form passes it",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "features": {
+            "tool_result_media": true
+          },
+          "kinds": [
+            "chat"
+          ],
+          "kind_info": {
+            "chat": {}
+          },
+          "disabled": true
+        },
+        "m2": {
+          "features": "yes",
+          "kinds": 3,
+          "disabled": null
+        }
+      }
+    }
+  }
+}

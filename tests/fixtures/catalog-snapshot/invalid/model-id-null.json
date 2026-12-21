@@ -1,0 +1,12 @@
+{
+  "$why": "a model's id must be a string, not null",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "id": null
+        }
+      }
+    }
+  }
+}

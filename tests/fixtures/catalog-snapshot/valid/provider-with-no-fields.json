@@ -1,0 +1,6 @@
+{
+  "$why": "a provider may set nothing",
+  "snapshot": {
+    "acme": {}
+  }
+}

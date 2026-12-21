@@ -1,0 +1,8 @@
+{
+  "$why": "a provider's id, when present, is its key",
+  "snapshot": {
+    "acme": {
+      "id": "acme"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "$why": "a model's limit must be an object",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": 200000
+        }
+      }
+    }
+  }
+}

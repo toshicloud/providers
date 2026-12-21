@@ -1,0 +1,14 @@
+{
+  "$why": "a model's modalities must be an object",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "modalities": [
+            "text"
+          ]
+        }
+      }
+    }
+  }
+}

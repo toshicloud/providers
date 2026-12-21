@@ -1,0 +1,6 @@
+{
+  "$why": "a provider must be an object",
+  "snapshot": {
+    "acme": "https://api.acme.example"
+  }
+}

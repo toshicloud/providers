@@ -1,0 +1,4 @@
+{
+  "$why": "the snapshot must be an object",
+  "snapshot": "acme"
+}

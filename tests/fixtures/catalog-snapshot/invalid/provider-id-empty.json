@@ -1,0 +1,6 @@
+{
+  "$why": "a provider id must hold one character at least",
+  "snapshot": {
+    "": {}
+  }
+}

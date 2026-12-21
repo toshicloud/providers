@@ -1,0 +1,12 @@
+{
+  "$why": "a model's cost must be an object",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "cost": 3
+        }
+      }
+    }
+  }
+}

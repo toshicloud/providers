@@ -1,0 +1,6 @@
+{
+  "$why": "a provider must be an object, not null",
+  "snapshot": {
+    "acme": null
+  }
+}

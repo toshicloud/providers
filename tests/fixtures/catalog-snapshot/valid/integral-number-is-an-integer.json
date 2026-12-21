@@ -1,0 +1,14 @@
+{
+  "$why": "a limit written with a zero fraction is an integer",
+  "snapshot": {
+    "acme": {
+      "models": {
+        "m1": {
+          "limit": {
+            "context": 200000.0
+          }
+        }
+      }
+    }
+  }
+}
