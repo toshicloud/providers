@@ -396,6 +396,7 @@ fn model(key: &str, m: &Value, source: Source) -> ModelFields {
         tool_call: m.get("tool_call").and_then(Value::as_bool),
         reasoning: m.get("reasoning").and_then(reasoning),
         reasoning_options: reasoning_options(m),
+        default_effort: default_effort(m),
         canonical_model_id: text(m, "canonical_model_id")
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
@@ -421,40 +422,105 @@ fn reasoning(v: &Value) -> Option<bool> {
 
 /// A model's reasoning options: `reasoning_options`, a list ([`listed_options`]) or an object holding a list of
 /// them under `effort`, `allowed_options` or `values`; when that gives none, the `reasoning` object's
-/// `allowed_options`.
-fn reasoning_options(m: &Value) -> Vec<String> {
-    let own = match m.get("reasoning_options") {
-        Some(Value::Object(o)) => ["effort", "allowed_options", "values"]
-            .iter()
-            .filter_map(|key| o.get(*key))
-            .map(string_list)
-            .find(|s| !s.is_empty())
-            .unwrap_or_default(),
-        Some(Value::Array(items)) => listed_options(items),
-        _ => Vec::new(),
-    };
-    if !own.is_empty() {
-        return own;
+/// `allowed_options`. Distinguishes unset (`None`) from an explicit empty list (`Some([])`).
+fn reasoning_options(m: &Value) -> Option<Vec<String>> {
+    match m.get("reasoning_options") {
+        Some(Value::Object(o)) => {
+            if let Some(opts) = ["effort", "allowed_options", "values"]
+                .iter()
+                .find_map(|key| o.get(*key).and_then(effort_array))
+            {
+                return Some(opts);
+            }
+        }
+        Some(Value::Array(items)) => {
+            if let Some(opts) = listed_options(items) {
+                return Some(opts);
+            }
+        }
+        _ => {}
     }
     m.get("reasoning")
         .and_then(|r| r.get("allowed_options"))
-        .map(string_list)
-        .unwrap_or_default()
+        .and_then(effort_array)
+}
+
+fn effort_array(value: &Value) -> Option<Vec<String>> {
+    let arr = value.as_array()?;
+    if arr.is_empty() {
+        return Some(Vec::new());
+    }
+    let out = unique_effort_strings(arr);
+    (!out.is_empty()).then_some(out)
 }
 
 /// The options a `reasoning_options` list gives, each once, in order: its strings, and the strings under `values`
-/// of each item whose `type` is `effort`, the form models.dev writes. Anything else is left out.
-fn listed_options(items: &[Value]) -> Vec<String> {
-    unique_strings(items.iter().flat_map(|item| {
+/// of each item whose `type` is `effort`, the form models.dev writes. Returns `Some([])` for an explicit empty
+/// list (`[]`) or an effort entry with an explicit empty `values: []`, and `None` when the list holds no
+/// recognized effort entries (for example `[{"type": "effort"}]` with no `values` array).
+fn listed_options(items: &[Value]) -> Option<Vec<String>> {
+    if items.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut saw_explicit_empty_effort = false;
+    let mut raw: Vec<&Value> = Vec::new();
+    for item in items {
         match item {
-            Value::String(_) => std::slice::from_ref(item),
-            _ if text(item, "type") == Some("effort") => item
-                .get("values")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice),
-            _ => &[],
+            Value::String(_) => raw.push(item),
+            _ if text(item, "type") == Some("effort") => {
+                if let Some(values) = item.get("values").and_then(Value::as_array) {
+                    if values.is_empty() {
+                        saw_explicit_empty_effort = true;
+                    }
+                    raw.extend(values.iter());
+                }
+            }
+            _ => {}
         }
-    }))
+    }
+    let out = unique_effort_strings(raw);
+    if !out.is_empty() || saw_explicit_empty_effort {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Optional default reasoning/effort level advertised by a snapshot model entry.
+fn default_effort(m: &Value) -> Option<String> {
+    fn from_obj(obj: &Value) -> Option<&str> {
+        obj.get("default_effort")
+            .or_else(|| obj.get("default"))
+            .and_then(Value::as_str)
+    }
+    let from_options = match m.get("reasoning_options") {
+        Some(Value::Object(_)) => m.get("reasoning_options").and_then(from_obj),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter(|item| text(item, "type") == Some("effort"))
+            .find_map(from_obj),
+        _ => None,
+    };
+    text(m, "default_effort")
+        .or_else(|| m.get("reasoning").and_then(from_obj))
+        .or(from_options)
+        .and_then(clean_effort_option)
+}
+
+fn clean_effort_option(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && !trimmed.chars().any(char::is_control)).then(|| trimmed.to_owned())
+}
+
+/// Trimmed non-empty effort option ids with no control characters, each once in first-seen order.
+fn unique_effort_strings<'a>(values: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .filter_map(Value::as_str)
+        .filter_map(clean_effort_option)
+        .filter(|s| seen.insert(s.clone()))
+        .collect()
 }
 
 /// The non-empty strings among `values`, each once, in first-seen order. It takes linear time, since a refreshed
@@ -552,48 +618,76 @@ mod tests {
     #[test]
     fn a_snapshot_names_a_providers_env_vars_and_a_models_capabilities() {
         let bytes = br#"{"a": {"env": ["A_KEY", "", 7, "A_TOKEN"], "models": {"m": {"tool_call": true, "reasoning": false,
-            "reasoning_options": ["low", "", 3, "high"], "canonical_model_id": "lab/m"}}}}"#;
+            "reasoning_options": ["low", "", 3, "high"], "default_effort": "low", "canonical_model_id": "lab/m"}}}}"#;
         let a = &Snapshot::parse(bytes, Source::Refreshed).unwrap().providers[0];
         assert_eq!(a.env, ["A_KEY", "A_TOKEN"]);
         let m = &a.models["m"].fields;
         assert_eq!((m.tool_call, m.reasoning), (Some(true), Some(false)));
-        assert_eq!(m.reasoning_options, ["low", "high"]);
+        assert_eq!(
+            m.reasoning_options.as_deref(),
+            Some(&["low".to_owned(), "high".to_owned()][..])
+        );
+        assert_eq!(m.default_effort.as_deref(), Some("low"));
         assert_eq!(m.canonical_model_id.as_deref(), Some("lab/m"));
         let config = m.to_config(HeaderValues::Redacted);
-        for key in [
-            "tool_call",
-            "reasoning",
-            "reasoning_options",
-            "canonical_model_id",
-        ] {
+        for key in ["tool_call", "canonical_model_id"] {
             assert!(config.get(key).is_none(), "{key}");
         }
+        assert_eq!(config["reasoning"], serde_json::json!(false));
+        assert_eq!(
+            config["reasoning_options"],
+            serde_json::json!(["low", "high"])
+        );
+        assert_eq!(config["default_effort"], serde_json::json!("low"));
     }
 
     #[test]
     fn a_reasoning_object_and_an_options_object_are_read() {
-        let m = one_model(serde_json::json!({ "reasoning": { "allowed_options": ["off", "on"] } }));
+        let m = one_model(
+            serde_json::json!({ "reasoning": { "allowed_options": ["off", "on"], "default": "on" } }),
+        );
         assert_eq!(
-            (m.reasoning, m.reasoning_options),
-            (Some(true), vec!["off".to_owned(), "on".to_owned()])
+            (
+                m.reasoning,
+                m.reasoning_options,
+                m.default_effort.as_deref()
+            ),
+            (
+                Some(true),
+                Some(vec!["off".to_owned(), "on".to_owned()]),
+                Some("on")
+            )
         );
         let m = one_model(serde_json::json!({ "reasoning": { "enabled": false } }));
-        assert_eq!((m.reasoning, m.reasoning_options.len()), (Some(false), 0));
+        assert_eq!((m.reasoning, m.reasoning_options), (Some(false), None));
+        let explicit_empty = one_model(serde_json::json!({ "reasoning_options": [] }));
+        assert_eq!(explicit_empty.reasoning_options, Some(Vec::new()));
+        let explicit_empty_obj = one_model(
+            serde_json::json!({ "reasoning": { "enabled": false, "allowed_options": [] } }),
+        );
+        assert_eq!(explicit_empty_obj.reasoning_options, Some(Vec::new()));
         for key in ["effort", "allowed_options", "values"] {
             let m = one_model(
-                serde_json::json!({ "reasoning": { "allowed_options": ["fallback"] }, "reasoning_options": { key: ["max"] } }),
+                serde_json::json!({ "reasoning": { "allowed_options": ["fallback"] }, "reasoning_options": { key: ["max"], "default_effort": "max" } }),
             );
-            assert_eq!(m.reasoning_options, ["max"], "{key}");
+            assert_eq!(
+                m.reasoning_options.as_deref(),
+                Some(&["max".to_owned()][..]),
+                "{key}"
+            );
+            assert_eq!(m.default_effort.as_deref(), Some("max"), "{key}");
         }
     }
 
     #[test]
     fn the_effort_values_of_a_models_dev_options_list_are_read() {
-        let live = serde_json::json!([{ "type": "effort", "values": ["low", "medium", "high"] }]);
+        let live = serde_json::json!([{ "type": "effort", "values": ["low", "medium", "high"], "default": "medium" }]);
+        let m = one_model(serde_json::json!({ "reasoning_options": live }));
         assert_eq!(
-            one_model(serde_json::json!({ "reasoning_options": live })).reasoning_options,
-            ["low", "medium", "high"]
+            m.reasoning_options.as_deref(),
+            Some(&["low".to_owned(), "medium".to_owned(), "high".to_owned()][..])
         );
+        assert_eq!(m.default_effort.as_deref(), Some("medium"));
         let mixed = serde_json::json!([
             { "type": "toggle" },
             { "type": "budget_tokens", "values": ["not-an-effort"] },
@@ -602,27 +696,35 @@ mod tests {
             { "type": "effort", "values": ["low", "max"] },
         ]);
         assert_eq!(
-            one_model(serde_json::json!({ "reasoning_options": mixed })).reasoning_options,
-            ["high", "low", "max"]
+            one_model(serde_json::json!({ "reasoning_options": mixed }))
+                .reasoning_options
+                .as_deref(),
+            Some(&["high".to_owned(), "low".to_owned(), "max".to_owned()][..])
+        );
+        let empty_effort = serde_json::json!([{ "type": "effort", "values": [] }]);
+        assert_eq!(
+            one_model(serde_json::json!({ "reasoning_options": empty_effort })).reasoning_options,
+            Some(Vec::new())
         );
     }
 
     #[test]
     fn a_capability_of_an_unknown_type_is_left_out() {
         let bytes = br#"{"a": {"env": "A_KEY", "models": {"m": {"tool_call": "yes", "reasoning": 1,
-            "reasoning_options": [{"type": "effort"}], "canonical_model_id": ""}}}}"#;
+            "reasoning_options": [{"type": "effort"}], "default_effort": "   ", "canonical_model_id": ""}}}}"#;
         let a = &Snapshot::parse(bytes, Source::Refreshed).unwrap().providers[0];
         assert!(a.env.is_empty());
         assert_eq!(a.models["m"].fields, ModelFields::default());
         for odd in [
             serde_json::json!("high"),
             serde_json::json!({ "effort": "high" }),
+            serde_json::json!({ "effort": [""] }),
+            serde_json::json!([""]),
             serde_json::json!(null),
         ] {
-            assert!(
-                one_model(serde_json::json!({ "reasoning_options": odd }))
-                    .reasoning_options
-                    .is_empty()
+            assert_eq!(
+                one_model(serde_json::json!({ "reasoning_options": odd })).reasoning_options,
+                None
             );
         }
         assert_eq!(

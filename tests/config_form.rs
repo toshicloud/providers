@@ -26,7 +26,8 @@ fn every_field() -> Value {
         "modalities": { "input": ["text", "image", "pdf"], "output": ["text"],
                         "limits": { "max_bytes": 5000000, "max_pixels": 1000000, "max_per_request": 20 },
                         "token_estimate": { "image": { "per_tile": 85.5 } } },
-        "headers": { "x-model": "m1" }, "body": { "store": false }
+        "headers": { "x-model": "m1" }, "body": { "store": false },
+        "reasoning": true, "reasoning_options": ["low", "medium", "high"], "default_effort": "medium"
     });
     json!({
         "name": "Acme", "engine": "direct", "tools": "harness", "acp": { "command": "acme-agent", "args": ["--acp"] },
@@ -153,8 +154,12 @@ fn an_entry_that_sets_nothing_is_an_empty_object() {
 #[test]
 fn a_snapshot_entry_reads_back_through_the_config_parser() {
     let bytes = json!({ "acme": { "name": "Acme", "npm": "@ai-sdk/anthropic", "api": "https://api.acme.example",
-        "models": { "m1": { "id": "m1", "name": "Model One", "limit": { "context": 200000, "output": 8192 },
-                            "cost": { "input": 3, "output": 15 }, "modalities": { "input": ["text", "image"], "output": ["text"] } } } } });
+        "models": {
+            "m1": { "id": "m1", "name": "Model One", "limit": { "context": 200000, "output": 8192 },
+                    "cost": { "input": 3, "output": 15 }, "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "reasoning": true, "reasoning_options": ["low", "high"], "default_effort": "low" },
+            "m2": { "id": "m2", "reasoning": false, "reasoning_options": [] }
+        } } });
     let shipped = Snapshot::parse(bytes.to_string().as_bytes(), Source::Shipped)
         .unwrap()
         .providers
@@ -162,7 +167,56 @@ fn a_snapshot_entry_reads_back_through_the_config_parser() {
     let config = shipped.to_config(IN);
     assert_eq!(config["wire"], "anthropic-messages");
     assert_eq!(config["base_url"], "https://api.acme.example");
+    assert_eq!(config["models"]["m1"]["reasoning"], true);
+    assert_eq!(
+        config["models"]["m1"]["reasoning_options"],
+        json!(["low", "high"])
+    );
+    assert_eq!(config["models"]["m1"]["default_effort"], "low");
+    assert_eq!(config["models"]["m2"]["reasoning"], false);
+    assert_eq!(config["models"]["m2"]["reasoning_options"], json!([]));
+    assert!(config["models"]["m2"].get("default_effort").is_none());
     assert_eq!(parse_one("acme", &config, Source::Shipped), shipped);
+}
+
+#[test]
+fn reasoning_fields_preserve_unset_vs_explicit_empty_and_reject_bad_options() {
+    let entry = parse_one(
+        "acme",
+        &json!({
+            "models": {
+                "unset": {},
+                "explicit_none": { "reasoning": false, "reasoning_options": [] },
+                "ordered": { "reasoning": true, "reasoning_options": ["high", "low"], "default_effort": "high" }
+            }
+        }),
+        Source::User,
+    );
+    let config = entry.to_config(IN);
+    assert_eq!(config["models"]["unset"], json!({}));
+    assert_eq!(
+        config["models"]["explicit_none"],
+        json!({ "reasoning": false, "reasoning_options": [] })
+    );
+    assert_eq!(
+        config["models"]["ordered"],
+        json!({ "reasoning": true, "reasoning_options": ["high", "low"], "default_effort": "high" })
+    );
+    assert_eq!(parse_one("acme", &config, Source::User), entry);
+
+    for bad in [
+        json!({ "models": { "m": { "reasoning_options": [""] } } }),
+        json!({ "models": { "m": { "reasoning_options": [" low"] } } }),
+        json!({ "models": { "m": { "reasoning_options": ["a\nb"] } } }),
+        json!({ "models": { "m": { "reasoning_options": ["low", "low"] } } }),
+        json!({ "models": { "m": { "default_effort": "" } } }),
+        json!({ "models": { "m": { "default_effort": "high " } } }),
+        json!({ "models": { "m": { "default_effort": "a\tb" } } }),
+    ] {
+        let parsed = parse_config_providers(&json!({ "acme": bad }), Source::User);
+        assert!(parsed.entries.is_empty(), "{bad}");
+        assert_eq!(parsed.errors.len(), 1, "{bad}: {:?}", parsed.errors);
+    }
 }
 
 /// Provider entries carrying metadata or redirected endpoints roundtrip cleanly to themselves.
