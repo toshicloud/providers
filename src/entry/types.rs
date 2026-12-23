@@ -316,16 +316,23 @@ pub struct ModelFields {
     pub headers: Headers,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<Map<String, Value>>,
-    /// Whether the model calls tools, as a catalog snapshot says. This and the three fields below are the
-    /// snapshot's metadata only: a config can't set them, and [`ModelFields::to_config`] leaves them out.
+    /// Whether the model supports reasoning/thinking (`None` = unknown, `Some(false)` = explicitly
+    /// non-reasoning, `Some(true)` = reasoning supported, even when `reasoning_options` is empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    /// Ordered distinct selectable reasoning/effort option IDs for this model:
+    /// `None` = unset/unknown; `Some([])` = explicitly no selectable options; `Some([...])` =
+    /// ordered option IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_options: Option<Vec<String>>,
+    /// Optional default reasoning/effort option ID when no explicit effort is pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// Whether the model calls tools, as a catalog snapshot says. This and `canonical_model_id`
+    /// are snapshot metadata only: a config can't set them, and [`ModelFields::to_config`] leaves
+    /// them out.
     #[serde(skip)]
     pub tool_call: Option<bool>,
-    /// Whether the model reasons.
-    #[serde(skip)]
-    pub reasoning: Option<bool>,
-    /// The reasoning options the snapshot lists for the model, such as effort levels.
-    #[serde(skip)]
-    pub reasoning_options: Vec<String>,
     /// The canonical id the snapshot gives the model.
     #[serde(skip)]
     pub canonical_model_id: Option<String>,

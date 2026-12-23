@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::Deserialize;
@@ -407,6 +408,35 @@ fn check_model(m: &ModelFields, field: &str, at: &str) -> Result<(), Refused> {
             "must match ^[a-z0-9]+([.-][a-z0-9]+)*$",
         ));
     }
+    if let Some(options) = &m.reasoning_options {
+        let mut seen = HashSet::with_capacity(options.len());
+        for option in options {
+            if !is_effort_option(option) {
+                return Err(Refused::at(
+                    field,
+                    &format!("{at}.reasoning_options"),
+                    "must hold non-empty option ids with no leading/trailing whitespace or control characters",
+                ));
+            }
+            if !seen.insert(option.as_str()) {
+                return Err(Refused::at(
+                    field,
+                    &format!("{at}.reasoning_options"),
+                    "must not list the same option id twice",
+                ));
+            }
+        }
+    }
+    if m.default_effort
+        .as_deref()
+        .is_some_and(|e| !is_effort_option(e))
+    {
+        return Err(Refused::at(
+            field,
+            &format!("{at}.default_effort"),
+            "must be a non-empty option id with no leading/trailing whitespace or control characters",
+        ));
+    }
     check_compat(
         m.compatibility.as_ref(),
         field,
@@ -440,6 +470,11 @@ fn is_ref(r: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '.' | '-'))
+}
+
+/// Non-empty reasoning/effort option id with no leading/trailing whitespace or control characters.
+fn is_effort_option(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
 
 /// `^[a-z0-9]+([.-][a-z0-9]+)*$`
