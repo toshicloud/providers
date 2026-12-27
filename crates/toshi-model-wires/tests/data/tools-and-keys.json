@@ -1,0 +1,94 @@
+{
+  "cases": [
+    {
+      "name": "tools registered in another order are sent sorted by name, with run_code last",
+      "registered": [
+        "write",
+        "run_code",
+        "exec",
+        "Bash",
+        "edit"
+      ],
+      "expect": {
+        "request_tools": [
+          "Bash",
+          "edit",
+          "exec",
+          "write",
+          "run_code"
+        ]
+      }
+    },
+    {
+      "name": "tools registered in the sorted order, run_code last, are sent in that order",
+      "registered": [
+        "edit",
+        "exec",
+        "glob",
+        "run_code"
+      ],
+      "expect": {
+        "request_tools": [
+          "edit",
+          "exec",
+          "glob",
+          "run_code"
+        ]
+      }
+    },
+    {
+      "name": "a schema whose declared order is not its sorted order is sent as declared",
+      "tool": "edit",
+      "declared": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"file_path\": {\"type\": \"string\", \"description\": \"the file to edit\"},\n    \"old_string\": {\"type\": \"string\"},\n    \"new_string\": {\"type\": \"string\"},\n    \"limit\": {\"type\": \"integer\", \"minimum\": 1, \"default\": 50}\n  },\n  \"required\": [\"file_path\", \"old_string\", \"new_string\"],\n  \"additionalProperties\": false\n}",
+      "expect": {
+        "tool_def_schema": "{\"type\":\"object\",\"properties\":{\"file_path\":{\"type\":\"string\",\"description\":\"the file to edit\"},\"old_string\":{\"type\":\"string\"},\"new_string\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"required\":[\"file_path\",\"old_string\",\"new_string\"],\"additionalProperties\":false}",
+        "request_schema": "{\"type\":\"object\",\"properties\":{\"file_path\":{\"type\":\"string\",\"description\":\"the file to edit\"},\"old_string\":{\"type\":\"string\"},\"new_string\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"required\":[\"file_path\",\"old_string\",\"new_string\"],\"additionalProperties\":false}"
+      }
+    },
+    {
+      "name": "a schema whose declared order is its sorted order is sent as declared",
+      "tool": "list",
+      "declared": "{\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"path\": {\"description\": \"the folder to list\", \"type\": \"string\"}\n  },\n  \"required\": [\"path\"],\n  \"type\": \"object\"\n}",
+      "expect": {
+        "tool_def_schema": "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"the folder to list\",\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+        "request_schema": "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"the folder to list\",\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}"
+      }
+    },
+    {
+      "name": "a past call goes back with the model's key order and its whole number",
+      "tool": "read",
+      "model_wrote": "{\"limit\": 50, \"file_path\": \"note.txt\"}",
+      "expect": {
+        "agent_step_arguments": "{\"limit\":50,\"file_path\":\"note.txt\"}",
+        "next_request_arguments": "{\"limit\":50,\"file_path\":\"note.txt\"}"
+      }
+    },
+    {
+      "name": "a past call with one key and no number goes back as the model wrote it",
+      "tool": "read",
+      "model_wrote": "{\"file_path\":\"note.txt\"}",
+      "expect": {
+        "agent_step_arguments": "{\"file_path\":\"note.txt\"}",
+        "next_request_arguments": "{\"file_path\":\"note.txt\"}"
+      }
+    },
+    {
+      "name": "a whole number the model wrote with a fraction or an exponent goes back in its shortest form",
+      "tool": "exec",
+      "model_wrote": "{\"timeout\": 1e3, \"command\": \"ls\", \"limit\": 50.0}",
+      "expect": {
+        "agent_step_arguments": "{\"timeout\":1000,\"command\":\"ls\",\"limit\":50}",
+        "next_request_arguments": "{\"timeout\":1000,\"command\":\"ls\",\"limit\":50}"
+      }
+    },
+    {
+      "name": "a call the model made with no arguments goes back as an empty object",
+      "tool": "list_agents",
+      "model_wrote": "",
+      "expect": {
+        "agent_step_arguments": "{}",
+        "next_request_arguments": "{}"
+      }
+    }
+  ]
+}
