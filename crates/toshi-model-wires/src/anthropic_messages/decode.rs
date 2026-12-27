@@ -28,6 +28,7 @@ pub struct Decoder {
     citations: super::citations::Citations,
     // Indexless thinking/compaction streams have a separate slot, never block zero.
     blocks: BTreeMap<Option<i32>, Block>,
+    block_bytes: usize,
     calls: BTreeMap<i32, CallAcc>,
     call_bytes: usize,
     usage: UsageAcc,
@@ -49,6 +50,28 @@ enum Block {
         signature: String,
         encrypted_content: String,
     },
+}
+
+/// What one held block's entry costs toward the cap before its text, so a block of nothing still counts.
+pub(super) const BLOCK_ENTRY_BYTES: usize = std::mem::size_of::<(i32, Block)>();
+
+impl Block {
+    /// What the block holds toward the cap: its entry and its text.
+    fn held(&self) -> usize {
+        BLOCK_ENTRY_BYTES
+            + match self {
+                Block::Thinking {
+                    thinking,
+                    signature,
+                    ..
+                } => thinking.len() + signature.len(),
+                Block::Compaction {
+                    content,
+                    signature,
+                    encrypted_content,
+                } => content.len() + signature.len() + encrypted_content.len(),
+            }
+    }
 }
 
 /// One tool call being assembled from its block's input_json_delta events.
@@ -85,6 +108,7 @@ impl Decoder {
             sse: SseDecoder::new(),
             citations: Default::default(),
             blocks: BTreeMap::new(),
+            block_bytes: 0,
             calls: BTreeMap::new(),
             call_bytes: 0,
             usage: UsageAcc::default(),
@@ -146,27 +170,13 @@ impl Decoder {
     }
 
     /// What one stream holds toward MAX_STREAM_BYTES. call_bytes counts each tool call's entry, id, name and
-    /// arguments once, as they arrive.
+    /// arguments once, as they arrive, and block_bytes each replayable block's entry and text.
     pub fn held(&self) -> usize {
         self.sse.held() + self.live_held()
     }
 
     fn live_held(&self) -> usize {
-        self.blocks
-            .values()
-            .map(|block| match block {
-                Block::Thinking {
-                    thinking,
-                    signature,
-                    ..
-                } => thinking.len() + signature.len(),
-                Block::Compaction {
-                    content,
-                    signature,
-                    encrypted_content,
-                } => content.len() + signature.len() + encrypted_content.len(),
-            })
-            .sum::<usize>()
+        self.block_bytes
             + self.citations.bytes
             + self.call_bytes
             + self.stop.as_ref().map_or(0, String::len)
@@ -175,11 +185,13 @@ impl Decoder {
     fn release(&mut self) {
         self.sse.release();
         self.blocks = BTreeMap::new();
+        self.block_bytes = 0;
         self.calls = BTreeMap::new();
         self.call_bytes = 0;
     }
 
     fn fail(&mut self, failure: types::ModelFailure) {
+        self.release();
         if self.failed.is_none() {
             self.citations = Default::default();
             self.failed = Some(failure);
@@ -317,6 +329,14 @@ impl Decoder {
         }
     }
 
+    /// Hold a started block, in place of one its index already had.
+    fn hold_block(&mut self, index: Option<i32>, block: Block) {
+        self.block_bytes += block.held();
+        if let Some(replaced) = self.blocks.insert(index, block) {
+            self.block_bytes = self.block_bytes.saturating_sub(replaced.held());
+        }
+    }
+
     fn block_start(
         &mut self,
         index: Option<i32>,
@@ -380,7 +400,7 @@ impl Decoder {
                 }
                 let signature = field("signature");
                 let signature_oversized = !opaque_budget::within_item_budget(signature.len());
-                self.blocks.insert(
+                self.hold_block(
                     index,
                     Block::Thinking {
                         thinking: thinking.to_string(),
@@ -412,7 +432,7 @@ impl Decoder {
             // Anthropic and must never enter `self.calls` or emit client ToolCall/ToolCallDelta events.
             "server_tool_use" | "web_search_tool_result" => {}
             "compaction" => {
-                self.blocks.insert(
+                self.hold_block(
                     index,
                     Block::Compaction {
                         content: field("content").to_string(),
@@ -474,6 +494,7 @@ impl Decoder {
                 if !text.is_empty() {
                     if let Some(Block::Thinking { thinking, .. }) = self.blocks.get_mut(&index) {
                         thinking.push_str(text);
+                        self.block_bytes += text.len();
                     }
                     events.push(types::ModelEvent::ThinkingDelta(text.to_string()));
                 }
@@ -490,12 +511,17 @@ impl Decoder {
                             signature.len().saturating_add(delta.len()),
                         ) {
                             signature.push_str(delta);
+                            self.block_bytes += delta.len();
                         } else {
                             *signature_oversized = true;
+                            self.block_bytes = self.block_bytes.saturating_sub(signature.len());
                             signature.clear();
                         }
                     }
-                    Some(Block::Compaction { signature, .. }) => signature.push_str(delta),
+                    Some(Block::Compaction { signature, .. }) => {
+                        signature.push_str(delta);
+                        self.block_bytes += delta.len();
+                    }
                     _ => {}
                 }
             }
@@ -511,9 +537,14 @@ impl Decoder {
                     encrypted_content,
                 }) = self.blocks.get_mut(&index)
                 {
-                    content.push_str(field("content"));
-                    signature.push_str(field("signature"));
-                    encrypted_content.push_str(field("encrypted_content"));
+                    for (held, more) in [
+                        (content, field("content")),
+                        (signature, field("signature")),
+                        (encrypted_content, field("encrypted_content")),
+                    ] {
+                        held.push_str(more);
+                        self.block_bytes += more.len();
+                    }
                 }
             }
             _ => {}
@@ -563,6 +594,7 @@ impl Decoder {
             return;
         }
         if let Some(block) = self.blocks.remove(&index) {
+            self.block_bytes = self.block_bytes.saturating_sub(block.held());
             self.finish_block(block, events);
         }
         let Some(index) = index else { return };
@@ -598,6 +630,7 @@ impl Decoder {
         self.citations.stop(None);
         // A replayable block whose stop never came still ends with the message.
         let blocks = std::mem::take(&mut self.blocks);
+        self.block_bytes = 0;
         for (_, block) in blocks {
             self.finish_block(block, events);
         }

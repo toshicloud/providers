@@ -11,6 +11,9 @@
 //! a [`StreamTable`](crate::stream_table::StreamTable) or straight from a caller.
 
 /// Frames of one SSE stream, decoded a chunk at a time.
+///
+/// It sets no cap of its own: a caller bounds the buffered bytes by checking [`held`](Self::held) after each chunk
+/// and calling [`release`](Self::release) once they pass its cap.
 #[derive(Debug, Default)]
 pub struct SseDecoder {
     buf: Vec<u8>,

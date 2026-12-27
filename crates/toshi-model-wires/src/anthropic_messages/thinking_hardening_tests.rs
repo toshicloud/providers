@@ -1,5 +1,6 @@
 //! Replay of streamed thinking and server compaction, and bounds on the frames carrying them.
 
+use super::super::decode::BLOCK_ENTRY_BYTES;
 use super::super::*;
 use super::{REALM, encoded};
 use crate::opaque_budget::MAX_OPAQUE_ITEM_BYTES;
@@ -218,17 +219,102 @@ fn a_complete_oversized_redacted_frame_or_invalid_utf8_fails_before_emission() {
 fn compaction_delta_counts_all_live_fields_with_the_incoming_payload() {
     let delta = json!({"type":"content_block_delta","delta":{
         "type":"compaction_delta","content":"X".repeat(200)}});
-    let mut decoder = Decoder::with_max(REALM, 6 + delta.to_string().len() - 1);
+    let mut decoder = Decoder::with_max(REALM, BLOCK_ENTRY_BYTES + 6 + delta.to_string().len() - 1);
     let start = json!({"type":"content_block_start","content_block":{
         "type":"compaction","content":"a","signature":"bc","encrypted_content":"def"}});
     assert!(decoder.push(&sse(start)).error.as_ref().is_none());
-    assert_eq!(decoder.held(), 6);
+    assert_eq!(decoder.held(), BLOCK_ENTRY_BYTES + 6);
     let response = decoder.push(&sse(delta));
     assert_eq!(
         kind_json(failure(&response)),
         "ERROR_KIND_MALFORMED_RESPONSE"
     );
     assert!(response.events.is_empty());
+}
+
+/// A block of no text still costs its entry, so opening empty ones without end trips the cap, and the failed
+/// stream holds nothing.
+#[test]
+fn empty_blocks_at_distinct_indices_trip_the_cap_and_are_released() {
+    // Fixed, not made from the entry's cost, so a cost of nothing can't shrink the cap to match.
+    let max = 1024;
+    // An entry holds the three strings of a compaction block at least.
+    let most = max / size_of::<[String; 3]>();
+    for kind in ["thinking", "compaction"] {
+        let start = |index: usize| {
+            sse(json!({"type":"content_block_start","index":index,"content_block":{"type":kind}}))
+        };
+        let mut apart = Decoder::with_max(REALM, max);
+        let over = (0..1000)
+            .map(|index| apart.push(&start(index)))
+            .position(|response| response.error.is_some());
+        assert!(
+            over.is_some_and(|opened| opened <= most),
+            "{kind}: {over:?}"
+        );
+        assert_eq!(apart.held(), 0, "{kind}: a failed stream holds nothing");
+
+        let mut together = Decoder::with_max(REALM, max);
+        let response = together.push(&(0..1000).flat_map(start).collect::<Vec<u8>>());
+        assert_eq!(
+            kind_json(failure(&response)),
+            "ERROR_KIND_MALFORMED_RESPONSE"
+        );
+        assert_eq!(
+            failure(&response).message,
+            format!("the stream holds more than {max} bytes, the most one stream may")
+        );
+        assert_eq!(together.held(), 0, "{kind}: a failed stream holds nothing");
+    }
+}
+
+/// The count follows every change to a block: its deltas, a second start at its index, an oversized signature
+/// that is dropped, and its stop.
+#[test]
+fn a_blocks_bytes_are_counted_once_and_given_back() {
+    let mut decoder = Decoder::new(REALM);
+    let mut held = |frame: Value| {
+        assert!(decoder.push(&sse(frame)).error.is_none());
+        decoder.held()
+    };
+    let start =
+        |block: Value| json!({"type":"content_block_start","index":0,"content_block":block});
+    let delta = |delta: Value| json!({"type":"content_block_delta","index":0,"delta":delta});
+    for _ in 0..3 {
+        let block = json!({"type":"thinking","thinking":"ab","signature":"c"});
+        assert_eq!(
+            held(start(block)),
+            BLOCK_ENTRY_BYTES + 3,
+            "a second start replaces"
+        );
+    }
+    assert_eq!(
+        held(delta(json!({"type":"thinking_delta","thinking":"def"}))),
+        BLOCK_ENTRY_BYTES + 6
+    );
+    assert_eq!(
+        held(delta(json!({"type":"signature_delta","signature":"gh"}))),
+        BLOCK_ENTRY_BYTES + 8
+    );
+    let oversized = "x".repeat(MAX_OPAQUE_ITEM_BYTES);
+    assert_eq!(
+        held(delta(
+            json!({"type":"signature_delta","signature":oversized})
+        )),
+        BLOCK_ENTRY_BYTES + 5
+    );
+    assert_eq!(held(json!({"type":"content_block_stop","index":0})), 0);
+
+    let block = json!({"type":"compaction","content":"a","signature":"b","encrypted_content":"c"});
+    assert_eq!(held(start(block)), BLOCK_ENTRY_BYTES + 3);
+    let more =
+        json!({"type":"compaction_delta","content":"de","signature":"f","encrypted_content":"ghi"});
+    assert_eq!(held(delta(more)), BLOCK_ENTRY_BYTES + 9);
+    assert_eq!(
+        held(delta(json!({"type":"signature_delta","signature":"j"}))),
+        BLOCK_ENTRY_BYTES + 10
+    );
+    assert_eq!(held(json!({"type":"content_block_stop","index":0})), 0);
 }
 
 #[test]
