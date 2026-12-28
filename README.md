@@ -1,5 +1,10 @@
 # toshi-providers
 
+This repository holds two crates:
+
+- **`toshi-providers`** (this directory): the provider catalog, resolver and policy matcher described below.
+- **[`toshi-model-wires`](https://github.com/toshicloud/providers/tree/main/crates/toshi-model-wires)**: sans-I/O encoders, stream decoders and failure classifiers for the OpenAI Chat, OpenAI Responses, Anthropic Messages, Google Gemini and Ollama wire protocols.
+
 Pure-Rust, `#![forbid(unsafe_code)]`, zero-I/O LLM provider catalog, `models.dev` snapshot parser/validator, model-reference resolver, and allowlist/denylist policy matcher.
 
 ## What's Inside

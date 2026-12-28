@@ -13,6 +13,7 @@ jobs:
   check:
     name: check (${{ matrix.os }}, rust ${{ matrix.toolchain }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -26,18 +27,22 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt --check
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
       - name: cargo test --all-targets
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets
       - name: cargo test --doc
-        run: cargo test --doc
+        run: cargo test --workspace --doc
       - name: cargo clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps
+        run: cargo doc --workspace --no-deps
       - name: cargo package --list
-        run: cargo package --list
+        run: |
+          cargo package -p toshi-providers --list
+          cargo package -p toshi-model-wires --list
       - name: cargo publish --dry-run
-        run: cargo publish --dry-run
+        run: |
+          cargo publish --dry-run -p toshi-providers
+          cargo publish --dry-run -p toshi-model-wires
