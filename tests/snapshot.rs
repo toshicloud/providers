@@ -4,7 +4,9 @@
 //! `{"$why": ..., "snapshot": ...}`, and the schema itself judges the same files on the other side.
 
 use serde_json::{Value, json};
-use toshi_providers::{SHIPPED, Snapshot, Source, check, resolve, shipped_providers};
+use toshi_providers::{
+    SHIPPED, Snapshot, Source, check, resolve, shipped_provider, shipped_providers,
+};
 
 /// The fixtures of one kind, each a file name in `fixtures/catalog-snapshot/<kind>/` and its text, built in.
 /// A lib's tests read only their own files, through `include_str!`, so each file is named here. Adding one is
@@ -181,6 +183,27 @@ fn a_mistyped_status_or_deprecated_breaks_the_snapshot() {
             error.0.starts_with(&format!("/acme/models/m1/{key} ")),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn shipped_grok_models_resolve_over_responses() {
+    let xai = shipped_provider("xai").expect("xai is shipped");
+    assert_eq!(xai.wire, Some("openai-responses"));
+    assert_eq!(xai.catalog_endpoint, Some("https://api.x.ai/v1"));
+    let providers = shipped_providers().unwrap();
+    for model in [
+        "grok-4.3",
+        "grok-4.5",
+        "grok-4.6",
+        "grok-4.7",
+        "grok-4.20-0309-non-reasoning",
+        "grok-4.20-multi-agent-0309",
+        "grok-4.20-0309-reasoning",
+    ] {
+        let resolved = resolve(providers, &format!("xai/{model}")).unwrap();
+        assert_eq!(resolved.model_key, model);
+        assert_eq!(resolved.wire, "openai-responses");
     }
 }
 

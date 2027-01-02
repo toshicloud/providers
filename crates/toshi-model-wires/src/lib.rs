@@ -28,6 +28,7 @@ pub mod test_support;
 pub mod types;
 mod untrusted;
 mod web_search;
+mod xai;
 
 pub use common::{StreamWire, WireSpec};
 pub use decoder::Decoder;

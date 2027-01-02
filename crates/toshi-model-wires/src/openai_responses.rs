@@ -91,13 +91,15 @@ fn ws_endpoint(base: &str) -> String {
 
 pub(crate) use crate::common::{list, setting_int, string};
 
-fn preserve(settings: &Value) -> bool {
+fn preservation_setting(settings: &Value) -> Option<bool> {
+    if settings["requires_preserved_thinking"].as_bool() == Some(true)
+        || settings["features"]["requires_preserved_thinking"].as_bool() == Some(true)
+    {
+        return Some(true);
+    }
     settings["preserve_reasoning"]
         .as_bool()
         .or_else(|| settings["reasoning"]["preserve"].as_bool())
         .or_else(|| settings["preserve_thinking"].as_bool())
         .or_else(|| settings["features"]["preserve_thinking"].as_bool())
-        .unwrap_or(false)
-        || settings["requires_preserved_thinking"].as_bool() == Some(true)
-        || settings["features"]["requires_preserved_thinking"].as_bool() == Some(true)
 }

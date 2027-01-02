@@ -5,6 +5,17 @@ use serde_json::{Value, json};
 use super::{WIRE, list, string};
 use crate::capabilities::{OPENAI_LEVELS, ReasoningCaps, always_on, is_off, text};
 
+/// xAI needs encrypted content for subsequent turns, including when effort is implicit.
+pub(super) fn enabled_or_replayed(settings: &Value, body: &Value) -> bool {
+    let reasoning = &body["reasoning"];
+    (reasoning.is_object() && !reasoning["effort"].as_str().is_some_and(is_off))
+        || settings["reasoning"] == true
+        || settings["reasoning"]["enabled"] == true
+        || list(&body["input"])
+            .iter()
+            .any(|item| item["type"] == "reasoning")
+}
+
 /// The body's `reasoning`, `None` for none. Fails on an effort the model has no way to take.
 pub(super) fn member(settings: &Value) -> Result<Option<Value>, String> {
     let caps = ReasoningCaps::of(settings);
