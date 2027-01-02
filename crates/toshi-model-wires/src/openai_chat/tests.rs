@@ -2813,3 +2813,200 @@ fn classify_summarizes_html_error_pages_for_openai_chat_and_ollama() {
         "HTTP 400 Bad Request: Context window exceeded"
     );
 }
+
+#[test]
+fn mistral_content_array_decodes_thinking_and_transition_text_chunks() {
+    use crate::test_support::{reasonings, texts, thinking_text};
+
+    let mistral_realm = realm("https://api.mistral.ai/v1").expect("mistral realm");
+    let mut d = Decoder::new(&mistral_realm);
+    let stream = [
+        sse(json!({
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]
+        })),
+        sse(json!({
+            "choices": [{"index": 0, "delta": {"content": [
+                {"type": "thinking", "thinking": [{"type": "text", "text": "Plan step 1"}]}
+            ]}, "finish_reason": null}]
+        })),
+        sse(json!({
+            "choices": [{"index": 0, "delta": {"content": [
+                {"type": "thinking", "thinking": [{"type": "text", "text": "."}]},
+                {"type": "text", "text": "The file contains"}
+            ]}, "finish_reason": null}]
+        })),
+        sse(json!({
+            "choices": [{"index": 0, "delta": {"content": " smoke-token-42."}, "finish_reason": "stop"}],
+            "usage": usage_json()
+        })),
+        finished(),
+    ]
+    .concat();
+    let decoded = d.push(&stream);
+    assert!(decoded.error.is_none(), "{:?}", decoded.error);
+    assert_eq!(thinking_text(&decoded.events), "Plan step 1.");
+    assert_eq!(texts(&decoded.events), "The file contains smoke-token-42.");
+    let rs = reasonings(&decoded.events);
+    assert_eq!(rs.len(), 1);
+    assert_eq!(rs[0].text, "Plan step 1.");
+    assert_eq!(rs[0].realm, mistral_realm);
+}
+
+#[test]
+fn mistral_non_streaming_message_content_array_decodes_thinking_and_text() {
+    use crate::test_support::{reasonings, texts, thinking_text};
+
+    let mistral_realm = realm("https://api.mistral.ai/v1").expect("mistral realm");
+    let mut d = Decoder::new(&mistral_realm);
+    let body = serde_json::to_vec(&json!({
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "check"}]},
+                    {"type": "text", "text": "done"}
+                ]
+            },
+            "finish_reason": "stop"
+        }]
+    }))
+    .unwrap();
+    let _ = d.push(&body);
+    let decoded = d.finish();
+    assert!(decoded.error.is_none(), "{:?}", decoded.error);
+    assert_eq!(thinking_text(&decoded.events), "check");
+    assert_eq!(texts(&decoded.events), "done");
+    let rs = reasonings(&decoded.events);
+    assert_eq!(rs.len(), 1);
+    assert_eq!(rs[0].text, "check");
+}
+
+#[test]
+fn mistral_encode_folds_replayed_reasoning_into_content_array_without_reasoning_content() {
+    let mistral_realm = realm("https://api.mistral.ai/v1").expect("mistral realm");
+    let req = request(json!({
+        "modelRef": "mistral/mistral-5-flash",
+        "tools": [{"name": "read", "inputSchema": r#"{"type":"object"}"#}],
+        "steps": [
+            {"kind": "STEP_KIND_USER", "parts": [{"text": "read foo"}]},
+            {
+                "kind": "STEP_KIND_AGENT",
+                "parts": [{"reasoning": {"text": "call read", "realm": mistral_realm}}],
+                "toolCalls": [{"id": "abc123456", "name": "read", "arguments": "{}"}]
+            },
+            {"kind": "STEP_KIND_TOOL", "toolCallId": "abc123456", "parts": [{"text": "hello"}]},
+            {
+                "kind": "STEP_KIND_AGENT",
+                "parts": [
+                    {"reasoning": {"text": "summarize", "realm": mistral_realm}},
+                    {"text": "It says hello."}
+                ]
+            },
+            {"kind": "STEP_KIND_USER", "parts": [{"text": "thanks"}]}
+        ]
+    }));
+    let encoded = encode(&req, "https://api.mistral.ai/v1");
+    assert!(encoded.error.is_none(), "{:?}", encoded.error);
+    let body = body_of(&encoded);
+    let msgs = body["messages"].as_array().expect("messages");
+    // Assistant with tool_calls and empty text: thinking-only content array, no reasoning_content.
+    assert!(msgs[1].get("reasoning_content").is_none(), "{}", msgs[1]);
+    assert_eq!(
+        msgs[1]["content"],
+        json!([{"type": "thinking", "thinking": [{"type": "text", "text": "call read"}]}])
+    );
+    // Assistant with both thinking and text: thinking part followed by text part.
+    assert!(msgs[3].get("reasoning_content").is_none(), "{}", msgs[3]);
+    assert_eq!(
+        msgs[3]["content"],
+        json!([
+            {"type": "thinking", "thinking": [{"type": "text", "text": "summarize"}]},
+            {"type": "text", "text": "It says hello."}
+        ])
+    );
+    // Non-Mistral provider still uses reasoning_content when tools are present.
+    let ds_realm = realm("https://api.deepseek.com/v1").expect("deepseek realm");
+    let ds_req = request(json!({
+        "modelRef": "deepseek/deepseek-chat",
+        "tools": [{"name": "read", "inputSchema": r#"{"type":"object"}"#}],
+        "steps": [
+            {"kind": "STEP_KIND_USER", "parts": [{"text": "hi"}]},
+            {"kind": "STEP_KIND_AGENT", "parts": [{"reasoning": {"text": "think", "realm": ds_realm}}, {"text": "yo"}]}
+        ]
+    }));
+    let ds_body = body_of(&encode(&ds_req, "https://api.deepseek.com/v1"));
+    assert_eq!(
+        ds_body["messages"][1]["reasoning_content"].as_str(),
+        Some("think")
+    );
+    assert_eq!(ds_body["messages"][1]["content"].as_str(), Some("yo"));
+
+    // Custom provider pointing at api.mistral.ai also folds; lookalike host does not.
+    let custom_mistral = request(json!({
+        "modelRef": "custom/mistral-5-flash",
+        "steps": [
+            {"kind": "STEP_KIND_USER", "parts": [{"text": "hi"}]},
+            {"kind": "STEP_KIND_AGENT", "parts": [
+                {"reasoning": {"text": "plan", "realm": mistral_realm}},
+                {"text": "hello"}
+            ]}
+        ]
+    }));
+    let custom_body = body_of(&encode(&custom_mistral, "https://api.mistral.ai/v1"));
+    assert!(
+        custom_body["messages"][1]
+            .get("reasoning_content")
+            .is_none()
+    );
+    assert_eq!(
+        custom_body["messages"][1]["content"],
+        json!([
+            {"type": "thinking", "thinking": [{"type": "text", "text": "plan"}]},
+            {"type": "text", "text": "hello"}
+        ])
+    );
+
+    let lookalike_realm = realm("https://evilmistral.ai/v1").expect("lookalike realm");
+    let lookalike = request(json!({
+        "modelRef": "custom/mistral-5-flash",
+        "steps": [
+            {"kind": "STEP_KIND_USER", "parts": [{"text": "hi"}]},
+            {"kind": "STEP_KIND_AGENT", "parts": [
+                {"reasoning": {"text": "plan", "realm": lookalike_realm}},
+                {"text": "hello"}
+            ]}
+        ]
+    }));
+    let lookalike_body = body_of(&encode(&lookalike, "https://evilmistral.ai/v1"));
+    assert_eq!(
+        lookalike_body["messages"][1]["reasoning_content"].as_str(),
+        Some("plan")
+    );
+    assert_eq!(
+        lookalike_body["messages"][1]["content"].as_str(),
+        Some("hello")
+    );
+}
+
+#[test]
+fn mistral_content_array_thinking_enforces_stream_cap() {
+    let mut small = capped();
+    let chunk = sse(json!({
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "content": [{
+                    "type": "thinking",
+                    "thinking": [{"type": "text", "text": "t".repeat(CAP + 1)}]
+                }]
+            },
+            "finish_reason": null
+        }]
+    }));
+    let resp = small.push(&chunk);
+    assert_eq!(
+        failure(&resp).message,
+        format!("the stream holds more than {CAP} bytes, the most one stream may")
+    );
+}

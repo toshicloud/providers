@@ -342,18 +342,11 @@ impl Decoder {
                 self.thought.push_str(reasoning);
                 events.push(types::ModelEvent::ThinkingDelta(reasoning.to_string()));
             }
-            let content = delta
+            let emitted_delta = delta
                 .get("content")
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .or_else(|| {
-                    message
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .filter(|text| !text.is_empty())
-                });
-            if let Some(text) = content {
-                events.push(types::ModelEvent::TextDelta(text.to_string()));
+                .is_some_and(|content| self.emit_content(content, events));
+            if !emitted_delta && let Some(content) = message.get("content") {
+                self.emit_content(content, events);
             }
             let tool_calls = delta
                 .get("tool_calls")
@@ -422,6 +415,64 @@ impl Decoder {
         }
         // Each event is held to the cap as it lands, so a `[DONE]` later in the same chunk can't hand on more than it.
         self.fail_past_cap_live();
+    }
+
+    /// Decode a `content` field from either a plain string or an array of structured parts
+    /// (such as Mistral's `[{"type": "thinking", "thinking": [{"type": "text", "text": "..."}]}, {"type": "text", "text": "..."}]`).
+    /// Returns `true` when at least one non-empty thinking or text delta was emitted.
+    fn emit_content(&mut self, value: &Value, events: &mut Vec<types::ModelEvent>) -> bool {
+        match value {
+            Value::String(text) if !text.is_empty() => {
+                events.push(types::ModelEvent::TextDelta(text.clone()));
+                true
+            }
+            Value::Array(parts) => {
+                let mut emitted = false;
+                for part in parts {
+                    match part.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "thinking" => {
+                            if let Some(items) = part.get("thinking").and_then(Value::as_array) {
+                                for item in items {
+                                    if let Some(text) = item
+                                        .get("text")
+                                        .and_then(Value::as_str)
+                                        .filter(|text| !text.is_empty())
+                                    {
+                                        self.thought.push_str(text);
+                                        events.push(types::ModelEvent::ThinkingDelta(
+                                            text.to_string(),
+                                        ));
+                                        emitted = true;
+                                    }
+                                }
+                            } else if let Some(text) = part
+                                .get("thinking")
+                                .or_else(|| part.get("text"))
+                                .and_then(Value::as_str)
+                                .filter(|text| !text.is_empty())
+                            {
+                                self.thought.push_str(text);
+                                events.push(types::ModelEvent::ThinkingDelta(text.to_string()));
+                                emitted = true;
+                            }
+                        }
+                        "text" => {
+                            if let Some(text) = part
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .filter(|text| !text.is_empty())
+                            {
+                                events.push(types::ModelEvent::TextDelta(text.to_string()));
+                                emitted = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                emitted
+            }
+            _ => false,
+        }
     }
 
     fn final_events(&mut self, events: &mut Vec<types::ModelEvent>) {

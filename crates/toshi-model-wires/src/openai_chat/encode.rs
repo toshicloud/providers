@@ -238,6 +238,9 @@ pub(crate) fn encode_as(
     if let Some(policy) = effective_policy {
         apply_reasoning_policy_for_field(&mut messages, has_tools, policy, reasoning_field);
     }
+    if flavor.wire == WIRE && is_mistral_target(provider_id, base) {
+        fold_mistral_thinking(&mut messages, reasoning_field);
+    }
     // Last first, so each noted index still points where its tool block ended.
     for (insert_at, images) in tool_image_bridges.into_iter().rev() {
         let mut content = Vec::with_capacity(images.len() + 1);
@@ -350,6 +353,67 @@ fn session_affinity_id(settings: &Value) -> Option<String> {
                 .filter(|id| usable(id))
                 .map(str::to_owned)
         })
+}
+
+/// Whether an `openai-chat` target is Mistral's Chat Completions API (which rejects
+/// `reasoning_content` with `422 extra_forbidden` and instead accepts structured `thinking` parts
+/// inside `content`).
+fn is_mistral_target(provider_id: &str, base_url: &str) -> bool {
+    let provider = provider_id
+        .split_once('@')
+        .map_or(provider_id, |(provider, _)| provider);
+    if provider.eq_ignore_ascii_case("mistral") {
+        return true;
+    }
+    let Some((_, rest)) = base_url.trim().split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') || base_url.contains('\\') {
+        return false;
+    }
+    origin(base_url).is_some_and(|origin| {
+        let host = origin
+            .split_once("://")
+            .map_or(origin.as_str(), |(_, rest)| rest)
+            .split(':')
+            .next()
+            .unwrap_or("");
+        host == "mistral.ai" || host.ends_with(".mistral.ai")
+    })
+}
+
+/// Move replayed assistant reasoning from `reasoning_field` into Mistral's native `content`
+/// part array (`[{"type": "thinking", "thinking": [{"type": "text", "text": ...}]}, ...]`).
+fn fold_mistral_thinking(messages: &mut [Value], reasoning_field: &str) {
+    for message in messages {
+        let Some(obj) = message.as_object_mut() else {
+            continue;
+        };
+        if obj.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(reasoning) = obj.remove(reasoning_field) else {
+            continue;
+        };
+        let Some(thought) = reasoning.as_str().filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        let mut parts = vec![json!({
+            "type": "thinking",
+            "thinking": [{"type": "text", "text": thought}],
+        })];
+        match obj.get("content") {
+            Some(Value::String(text)) if !text.is_empty() => {
+                parts.push(json!({"type": "text", "text": text}));
+            }
+            Some(Value::Array(existing)) => {
+                parts.extend(existing.iter().cloned());
+            }
+            _ => {}
+        }
+        obj.insert("content".to_string(), Value::Array(parts));
+    }
 }
 
 /// Whether an `openai-chat` target accepts OpenAI's `prompt_cache_key` parameter.
