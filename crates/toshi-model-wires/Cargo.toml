@@ -1,11 +1,11 @@
 [package]
 name = "toshi-model-wires"
 version = "0.2.0"
-edition = "2024"
-rust-version = "1.93"
-license = "Apache-2.0 OR MIT"
-authors = ["Toshi contributors"]
-repository = "https://github.com/toshicloud/providers"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 description = "Pure-Rust, #![forbid(unsafe_code)], sans-I/O encoders, stream decoders and failure classifiers for the OpenAI Chat, OpenAI Responses, Anthropic Messages, Google Gemini and Ollama wire protocols"
 readme = "README.md"
 keywords = ["llm", "openai", "anthropic", "gemini", "sans-io"]
@@ -18,21 +18,15 @@ include = ["src/**", "tests/**", "Cargo.toml", "README.md", "LICENSE-*"]
 test-support = []
 
 [dependencies]
-base64 = "0.22"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toshi-egress-policy = "0.3.0"
-toshi-text-sanitize = "0.1.0"
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toshi-egress-policy = { workspace = true }
+toshi-text-sanitize = { workspace = true }
 
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
 
-[lints.clippy]
-all = { level = "warn", priority = -1 }
-correctness = { level = "warn", priority = -1 }
-complexity = { level = "warn", priority = -1 }
-perf = { level = "warn", priority = -1 }
-style = { level = "warn", priority = -1 }
-dbg_macro = "warn"
-todo = "warn"
+[lints]
+workspace = true

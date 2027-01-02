@@ -1,0 +1,25 @@
+[package]
+name = "toshi-providers"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pure-Rust, #![forbid(unsafe_code)] LLM provider catalog, models.dev snapshot parser, model-ref resolver, and allowlist policy engine"
+readme = "README.md"
+keywords = ["llm", "providers", "catalog", "models", "policy"]
+categories = ["config", "parser-implementations"]
+autotests = false
+include = ["src/**", "catalog/**", "tests/**", "Cargo.toml", "README.md", "LICENSE-*"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[lints]
+workspace = true
