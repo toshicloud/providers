@@ -4,7 +4,7 @@
 use super::parts::{
     call_names, call_part, chosen_tool_mode, endpoint, first_call_signature,
     generation_config_for_model, media_fields, media_part, reasoning_fields, reasoning_part,
-    replayed_arguments, result_failed, result_text, sourced_text, text_part, tool_config,
+    replayed_arguments, result_failed, result_text, sourced_body, text_part, tool_config,
     tool_result, tool_schema, tool_spec,
 };
 use super::{Body, list, realm, setting_int, string};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::opaque_budget::{MAX_REQUEST_OPAQUE_BYTES, kept_opaque_step_mask};
 use crate::openai_chat::{model_id, origin, step_kind};
 use crate::replay;
-use crate::request::{PartitionedBlocks, encode_error, post};
+use crate::request::{PartitionedBlocks, encode_error, is_media_part, post, text_part_body};
 use crate::types;
 
 /// Encode a request for the Generative Language API. Credentials are the caller's to add.
@@ -69,19 +69,22 @@ pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeRes
                 {
                     body.add(role, encoded);
                 }
-            } else if part["text"].is_string() {
-                if role == "model" && part["source"].is_object() {
-                    body.add("user", text_part(&sourced_text(part, &mut next_source)));
+            } else if is_media_part(part) {
+                if role == "user" {
+                    match media_part(part) {
+                        Ok(part) => body.add(role, part),
+                        Err(message) => return encode_error(message),
+                    }
                 } else {
-                    body.add(role, text_part(&sourced_text(part, &mut next_source)));
+                    return encode_error("an assistant part has no form in the Gemini API");
                 }
-            } else if role == "user" {
-                match media_part(part) {
-                    Ok(part) => body.add(role, part),
-                    Err(message) => return encode_error(message),
+            } else if let Some(text) = text_part_body(part) {
+                let encoded = text_part(&sourced_body(part, &text, &mut next_source));
+                if role == "model" && part["source"].is_object() {
+                    body.add("user", encoded);
+                } else {
+                    body.add(role, encoded);
                 }
-            } else {
-                return encode_error("an assistant part has no form in the Gemini API");
             }
         }
         let (kept_calls, _) = replay::filter_step_tool_calls(steps, step_index, step);
@@ -275,8 +278,14 @@ fn interaction_turns(
                 {
                     turns.add(role, item);
                 }
-            } else if part["text"].is_string() {
-                let item = interaction_text(&sourced_text(part, &mut next_source));
+            } else if is_media_part(part) {
+                if role == "user" {
+                    turns.add(role, interaction_media(part)?);
+                } else {
+                    return Err("an assistant part has no form in the Gemini API");
+                }
+            } else if let Some(text) = text_part_body(part) {
+                let item = interaction_text(&sourced_body(part, &text, &mut next_source));
                 turns.add(
                     if role == "model" && part["source"].is_object() {
                         "user"
@@ -285,10 +294,6 @@ fn interaction_turns(
                     },
                     item,
                 );
-            } else if role == "user" {
-                turns.add(role, interaction_media(part)?);
-            } else {
-                return Err("an assistant part has no form in the Gemini API");
             }
         }
         let (kept_calls, _) = replay::filter_step_tool_calls(steps, step_index, step);

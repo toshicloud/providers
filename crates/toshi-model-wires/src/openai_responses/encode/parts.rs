@@ -3,20 +3,14 @@
 use serde_json::{Value, json};
 
 use super::{list, string, text_content};
-use crate::openai_chat::{format_diff_part, text_parts};
-use crate::request::lifted_media;
+use crate::openai_chat::text_parts;
+use crate::request::{is_media_part, lifted_media, text_part_body};
 use crate::untrusted;
 
-/// A text part's text, or a non-empty diff part's diff capped by [`format_diff_part`]; `None` for an empty
-/// diff or any other part.
+/// A non-media part's text body (`text`, `diff`, `fileRef`, `mention`, or `data`); `None` for an empty
+/// structured part, media, or reasoning.
 pub(super) fn part_body(part: &Value) -> Option<String> {
-    if let Some(text) = part["text"].as_str() {
-        return Some(text.to_string());
-    }
-    part["diff"]
-        .as_str()
-        .filter(|diff| !diff.is_empty())
-        .map(format_diff_part)
+    text_part_body(part)
 }
 
 /// `text`, a part's body, as a model reads it: as it is when the part has no source, and otherwise fenced when
@@ -104,30 +98,31 @@ pub(super) fn tool_result(
     let id = string(&step["toolCallId"]);
     let parts = list(&step["parts"]);
     let plain = parts.iter().all(|part| {
-        (part["text"].is_string() || part["diff"].is_string()) && !part["source"].is_object()
+        !is_media_part(part) && !part["reasoning"].is_object() && !part["source"].is_object()
     });
     let output = if plain {
         json!(text_parts(step))
     } else {
         let mut output = Vec::new();
         for part in parts {
-            if part["text"].is_string() || part["diff"].is_string() {
-                if let Some(body) = part_body(part) {
-                    output.push(text_content(
-                        "input_text",
-                        sourced_value(part, body, next_source),
-                    ));
-                }
+            if part["reasoning"].is_object() {
                 continue;
             }
-            let media = media(part)?;
-            if tool_media {
-                output.push(media);
-            } else {
-                let (label, stand_in) = lifted_media(part, id);
-                output.push(text_content("input_text", stand_in));
-                lifted.push(text_content("input_text", label));
-                lifted.push(media);
+            if is_media_part(part) {
+                let media = media(part)?;
+                if tool_media {
+                    output.push(media);
+                } else {
+                    let (label, stand_in) = lifted_media(part, id);
+                    output.push(text_content("input_text", stand_in));
+                    lifted.push(text_content("input_text", label));
+                    lifted.push(media);
+                }
+            } else if let Some(body) = part_body(part) {
+                output.push(text_content(
+                    "input_text",
+                    sourced_value(part, body, next_source),
+                ));
             }
         }
         if !tool_media && output.iter().all(|part| part["type"] == "input_text") {

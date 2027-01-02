@@ -517,16 +517,13 @@ fn input_items(
                 if part["reasoning"].is_object() {
                     continue;
                 }
-                if part["text"].is_string() || part["diff"].is_string() {
-                    // A diff reads as text, capped, with the same source handling; an empty one is left out.
-                    if let Some(body) = part_body(part) {
-                        content.push(text_content(
-                            "input_text",
-                            sourced_value(part, body, &mut next_source),
-                        ));
-                    }
-                } else {
+                if crate::request::is_media_part(part) {
                     content.push(media(part)?);
+                } else if let Some(body) = part_body(part) {
+                    content.push(text_content(
+                        "input_text",
+                        sourced_value(part, body, &mut next_source),
+                    ));
                 }
             }
             flush_message(&mut items, "user", &mut content);
@@ -636,11 +633,9 @@ fn assistant_step_items(
                     return Err("a reasoning part's opaque content isn't base64");
                 }
             }
-        } else if part["text"].is_string() || part["diff"].is_string() {
-            // A diff reads as text, capped, with the same source handling; an empty one is left out.
-            let Some(body) = part_body(part) else {
-                continue;
-            };
+        } else if crate::request::is_media_part(part) {
+            return Err("an assistant part has no form in the Responses API");
+        } else if let Some(body) = part_body(part) {
             if part["source"].is_object() {
                 flush_message(&mut step_items, "assistant", &mut content);
                 step_items.push(message(
@@ -656,8 +651,6 @@ fn assistant_step_items(
                     sourced_value(part, body, next_source),
                 ));
             }
-        } else {
-            return Err("an assistant part has no form in the Responses API");
         }
     }
     flush_message(&mut step_items, "assistant", &mut content);
