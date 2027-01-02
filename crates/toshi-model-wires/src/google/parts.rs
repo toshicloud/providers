@@ -10,7 +10,7 @@ use crate::events::{BadArguments, call_arguments_object};
 use crate::json_text;
 use crate::openai_chat::model_id;
 use crate::replay;
-use crate::request::lifted_media;
+use crate::request::{is_media_part, lifted_media, text_part_body};
 use crate::untrusted;
 use serde_json::{Value, json};
 
@@ -26,15 +26,15 @@ pub(super) fn text_part(text: &str) -> String {
     format!("{{\"text\":{}}}", json!(text))
 }
 
-pub(super) fn sourced_text(part: &Value, next: &mut usize) -> String {
+pub(super) fn sourced_body(part: &Value, body: &str, next: &mut usize) -> String {
     let source = &part["source"];
     if !source.is_object() {
-        return string(&part["text"]).into();
+        return body.to_owned();
     }
     *next += 1;
     format!(
         "{}\n\n{}",
-        untrusted::text(part),
+        untrusted::said(source, body),
         untrusted::numbered_entry(source, *next)
     )
 }
@@ -189,15 +189,18 @@ pub(super) fn result_text(
 ) -> Result<String, &'static str> {
     let mut texts = Vec::new();
     for part in list(&step["parts"]) {
-        if part["text"].is_string() {
-            texts.push(sourced_text(part, next_source));
+        if part["reasoning"].is_object() {
             continue;
         }
-        let item = media(part)?;
-        let (label, stand_in) = lifted_media(part, string(&step["toolCallId"]));
-        texts.push(stand_in);
-        lifted.push(text(&label));
-        lifted.push(item);
+        if is_media_part(part) {
+            let item = media(part)?;
+            let (label, stand_in) = lifted_media(part, string(&step["toolCallId"]));
+            texts.push(stand_in);
+            lifted.push(text(&label));
+            lifted.push(item);
+        } else if let Some(body) = text_part_body(part) {
+            texts.push(sourced_body(part, &body, next_source));
+        }
     }
     Ok(texts.join("\n"))
 }

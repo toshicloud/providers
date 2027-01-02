@@ -325,3 +325,142 @@ fn every_wire_serves_its_streams_through_a_stream_wire() {
     drive::<google::GoogleSpec>();
     drive::<ollama::OllamaSpec>();
 }
+
+#[test]
+fn every_wire_encodes_file_refs_mentions_diffs_data_and_empty_parts() {
+    let steps = json!([
+        {
+            "kind": "STEP_KIND_USER",
+            "parts": [
+                {"text": "see"},
+                {"fileRef": "REVIEW.md"},
+                {"fileRef": ""},
+                {"mention": {"kind": "file", "ref": "src/lib.rs", "label": "lib.rs"}},
+                {"mention": {"kind": "skill", "label": "lint"}},
+                {"mention": {}},
+                {"diff": "-old\n+new"},
+                {"diff": ""},
+                {"data": {"b": 2, "a": 1}},
+                {"data": {}},
+                {}
+            ]
+        },
+        {
+            "kind": "STEP_KIND_AGENT",
+            "parts": [{"text": "checking"}],
+            "toolCalls": [{"id": "c1", "name": "read", "arguments": "{}"}]
+        },
+        {
+            "kind": "STEP_KIND_TOOL",
+            "toolCallId": "c1",
+            "status": "TASK_STATE_SUCCEEDED",
+            "parts": [
+                {"text": "ok"},
+                {"fileRef": "NOTES.md"},
+                {"diff": "-a\n+b"},
+                {"data": {"ok": true}}
+            ]
+        },
+        {
+            "kind": "STEP_KIND_MESSAGE",
+            "parts": [
+                {
+                    "fileRef": "/tmp/<x>",
+                    "source": {"uri": "acme/peer", "title": "peer", "untrusted": true}
+                }
+            ]
+        }
+    ]);
+    let decode_body = |encoded: EncodeResponse, label: &str| -> Value {
+        assert!(
+            encoded.error.is_none(),
+            "{label}: unexpected encode error {:?}",
+            encoded.error
+        );
+        let http = encoded.request.expect(label);
+        serde_json::from_slice(&http.body).expect(label)
+    };
+    let assert_contains_all = |body: &Value, label: &str| {
+        let text = body.to_string();
+        for needle in [
+            "[file: REVIEW.md]",
+            "@src/lib.rs",
+            "@lint",
+            "-old\\n+new",
+            r#"{\"a\":1,\"b\":2}"#,
+            "[file: NOTES.md]",
+            r#"{\"ok\":true}"#,
+            "<untrusted_content source=\\\"acme/peer\\\">[file: /tmp/&lt;x>]</untrusted_content>",
+        ] {
+            assert!(text.contains(needle), "{label}: missing {needle} in {text}");
+        }
+    };
+
+    for (wire, encode, model) in WIRES {
+        let req: ModelRequest = serde_json::from_value(json!({
+            "modelRef": model,
+            "steps": steps,
+        }))
+        .expect(wire);
+        let body = decode_body(encode(&req, "https://example.com/v1"), wire);
+        assert_contains_all(&body, wire);
+    }
+
+    // Google Interactions API follows the same part encoding rules.
+    let interactions_req: ModelRequest = serde_json::from_value(json!({
+        "modelRef": "google/gemini-2.5-pro",
+        "settings": {"api_mode": "interactions"},
+        "steps": steps,
+    }))
+    .expect("google interactions");
+    let interactions_body = decode_body(
+        google::encode(&interactions_req, "https://example.com/v1beta"),
+        "google-interactions",
+    );
+    assert_contains_all(&interactions_body, "google-interactions");
+}
+
+#[test]
+fn unsupported_media_blobs_still_fail_closed_on_responses_and_gemini() {
+    let unsupported_blob = json!([
+        {
+            "kind": "STEP_KIND_USER",
+            "parts": [
+                {"blob": {"mediaType": "video/mp4", "uri": "https://example.com/clip.mp4"}}
+            ]
+        }
+    ]);
+    let responses_req: ModelRequest = serde_json::from_value(json!({
+        "modelRef": "openai/gpt-5.4",
+        "steps": unsupported_blob,
+    }))
+    .expect("responses req");
+    let responses_err = openai_responses::encode(&responses_req, "https://api.openai.com/v1")
+        .error
+        .expect("unsupported video blob must fail on responses");
+    assert_eq!(
+        responses_err.message,
+        "a media part has no form in the Responses API"
+    );
+
+    let missing_data_blob = json!([
+        {
+            "kind": "STEP_KIND_USER",
+            "parts": [
+                {"blob": {"mediaType": "image/png", "uri": "https://example.com/a.png"}}
+            ]
+        }
+    ]);
+    let gemini_req: ModelRequest = serde_json::from_value(json!({
+        "modelRef": "google/gemini-2.5-pro",
+        "steps": missing_data_blob,
+    }))
+    .expect("gemini req");
+    let gemini_err = google::encode(
+        &gemini_req,
+        "https://generativelanguage.googleapis.com/v1beta",
+    )
+    .error
+    .expect("non-inline media blob must fail on gemini generateContent");
+    assert_eq!(gemini_err.message, "a media part has no inline data");
+}

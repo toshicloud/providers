@@ -326,28 +326,34 @@ fn concise_diff(step: &Value, parts: &[Value]) -> bool {
         })
 }
 
-/// One part's text as a model reads it: a text part's text, an untrusted one inside its fence, or a non-empty
-/// diff part's diff, capped by [`format_diff_part`] (or, when `concise`, [`summarize_diff_part`]) and fenced
-/// the same way. `None` for any other part.
+/// One part's text as a model reads it: a text part's text, an untrusted one inside its fence, a non-empty
+/// diff part's diff capped by [`format_diff_part`] (or, when `concise`, [`summarize_diff_part`]), or a
+/// structured non-media part (`fileRef`, `mention`, `data`) fenced the same way. `None` for any other part.
 fn part_text_with(part: &Value, concise: bool) -> Option<Cow<'_, str>> {
     if part.get("text").is_some_and(Value::is_string) {
         return Some(untrusted::text(part));
     }
-    let diff = part
+    if let Some(diff) = part
         .get("diff")
         .and_then(Value::as_str)
-        .filter(|diff| !diff.is_empty())?;
-    let formatted = if concise {
-        summarize_diff_part(diff)
-    } else {
-        format_diff_part(diff)
-    };
-    let source = &part["source"];
-    Some(Cow::Owned(if source["untrusted"].as_bool() == Some(true) {
-        untrusted::fenced(source["uri"].as_str().unwrap_or_default(), &formatted)
-    } else {
-        formatted
-    }))
+        .filter(|diff| !diff.is_empty())
+    {
+        let formatted = if concise {
+            summarize_diff_part(diff)
+        } else {
+            format_diff_part(diff)
+        };
+        let source = &part["source"];
+        return Some(Cow::Owned(if source["untrusted"].as_bool() == Some(true) {
+            untrusted::fenced(source["uri"].as_str().unwrap_or_default(), &formatted)
+        } else {
+            formatted
+        }));
+    }
+    let body = crate::request::non_media_text_body(part)?;
+    Some(Cow::Owned(
+        untrusted::said(&part["source"], &body).into_owned(),
+    ))
 }
 
 /// One part's text as a model reads it, its diff part whole up to [`MAX_DIFF_PART_BYTES`]. `None` for any

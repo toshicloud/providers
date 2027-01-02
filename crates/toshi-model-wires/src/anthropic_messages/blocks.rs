@@ -245,8 +245,8 @@ fn tool_result_block(
         .into_iter()
         .flatten()
     {
-        if part.get("text").and_then(Value::as_str).is_some() {
-            texts.push(crate::untrusted::text(part).into_owned());
+        if let Some(text) = part_text(part) {
+            texts.push(text.into_owned());
         } else if let Some(found) = media_block(part) {
             media.push(found);
         }
@@ -296,8 +296,8 @@ fn tool_result_block(
     block
 }
 
-/// A user turn's blocks. Text alone stays one block of [text_parts]. With media or a file reference,
-/// the blocks follow the parts' order, the text between them joined as [text_parts] joins it.
+/// A user turn's blocks. Text alone stays one block of [text_parts]. With media, the blocks follow the
+/// parts' order, the text between them joined as [text_parts] joins it.
 fn user_blocks(step: &Value) -> Vec<Value> {
     fn flush(blocks: &mut Vec<Value>, run: &mut Vec<Cow<'_, str>>) {
         let text = std::mem::take(run).join("\n");
@@ -315,7 +315,7 @@ fn user_blocks(step: &Value) -> Vec<Value> {
     {
         if let Some(text) = part_text(part) {
             run.push(text);
-        } else if let Some(block) = media_block(part).or_else(|| file_ref_block(part)) {
+        } else if let Some(block) = media_block(part) {
             flush(&mut blocks, &mut run);
             blocks.push(block);
         }
@@ -325,16 +325,6 @@ fn user_blocks(step: &Value) -> Vec<Value> {
     }
     flush(&mut blocks, &mut run);
     blocks
-}
-
-/// A `fileRef` part as a text block naming the file, inside the fence when its source is untrusted.
-fn file_ref_block(part: &Value) -> Option<Value> {
-    let file_ref = part
-        .get("fileRef")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())?;
-    let named = json!({ "text": format!("[file: {file_ref}]"), "source": part["source"] });
-    Some(json!({ "type": "text", "text": crate::untrusted::text(&named) }))
 }
 
 pub(super) struct StepEncodeOpts<'a> {

@@ -43,6 +43,50 @@ impl<'a> PartitionedBlocks<'a> {
     }
 }
 
+/// Whether `part` holds media (`image` or `blob`) that a wire encodes as a media block.
+pub(crate) fn is_media_part(part: &Value) -> bool {
+    part["image"].is_object() || part["blob"].is_object()
+}
+
+/// The plain text stand-in for a structured non-media part (`fileRef`, `mention`, or non-empty `data`),
+/// before any untrusted-source fencing or source citation numbering. Returns `None` for empty or
+/// unrecognized parts.
+pub(crate) fn non_media_text_body(part: &Value) -> Option<String> {
+    if let Some(path) = part
+        .get("fileRef")
+        .or_else(|| part.get("file_ref"))
+        .and_then(Value::as_str)
+    {
+        return (!path.is_empty()).then(|| format!("[file: {path}]"));
+    }
+    if let Some(mention) = part.get("mention").and_then(Value::as_object) {
+        let name = ["ref", "label"]
+            .into_iter()
+            .filter_map(|key| mention.get(key).and_then(Value::as_str))
+            .find(|value| !value.is_empty())?;
+        return Some(format!("@{name}"));
+    }
+    if let Some(data) = part.get("data").and_then(Value::as_object) {
+        return (!data.is_empty())
+            .then(|| serde_json::to_string(data).ok())
+            .flatten();
+    }
+    None
+}
+
+/// A non-media part's text body before source fencing or numbering: `text` as given, a non-empty `diff`
+/// capped by [`crate::openai_chat::format_diff_part`], or a structured part via [`non_media_text_body`].
+/// Returns `None` for empty diff/fileRef/mention/data or an empty, media, or reasoning part.
+pub(crate) fn text_part_body(part: &Value) -> Option<String> {
+    if let Some(text) = part.get("text").and_then(Value::as_str) {
+        return Some(text.to_string());
+    }
+    if let Some(diff) = part.get("diff").and_then(Value::as_str) {
+        return (!diff.is_empty()).then(|| crate::openai_chat::format_diff_part(diff));
+    }
+    non_media_text_body(part)
+}
+
 /// A tool result's media part a provider takes only outside the result: the label the media goes out under, and the
 /// text that stands in for it in the result, the label and the file's facts.
 pub(crate) fn lifted_media(part: &Value, call_id: &str) -> (String, String) {
