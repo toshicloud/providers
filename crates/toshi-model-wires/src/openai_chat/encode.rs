@@ -309,12 +309,11 @@ pub(crate) fn encode_as(
     }
 
     let affinity = session_affinity_id(&request["settings"]).map(|id| header("x-session-id", &id));
-    post(
-        endpoint(base),
-        "text/event-stream",
-        affinity.into_iter().collect(),
-        body,
-    )
+    let mut headers = affinity.into_iter().collect();
+    if flavor.wire == WIRE {
+        crate::xai::append_headers(&mut headers, provider_id, base, &request["settings"]);
+    }
+    post(endpoint(base), "text/event-stream", headers, body)
 }
 
 /// The session id sent as the `x-session-id` affinity header, so a server that routes by it
@@ -356,7 +355,7 @@ fn session_affinity_id(settings: &Value) -> Option<String> {
 /// Whether an `openai-chat` target accepts OpenAI's `prompt_cache_key` parameter.
 ///
 /// Many third-party OpenAI-compatible Chat Completions endpoints (DeepSeek, local runners, stubs)
-/// reject or do not expect `prompt_cache_key`, so emit it only for OpenAI / Azure OpenAI hosts or
+/// reject or do not expect `prompt_cache_key`, so emit it only for OpenAI, Azure OpenAI, xAI or
 /// when explicitly enabled via `compatibility.prompt_cache_key` / `supports_prompt_cache_key`.
 fn supports_prompt_cache_key(
     flavor: Flavor,
@@ -370,7 +369,9 @@ fn supports_prompt_cache_key(
     if let Some(explicit) = explicit_prompt_cache_key_override(settings) {
         return explicit;
     }
-    if provider_id.eq_ignore_ascii_case("openai") {
+    if provider_id.eq_ignore_ascii_case("openai")
+        || crate::xai::is_xai_target(provider_id, base_url)
+    {
         return true;
     }
     origin(base_url).is_some_and(|origin| {

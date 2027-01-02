@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 use crate::common::{
     cache_retention_off, explicit_prompt_cache_key_override, is_rules_block, is_session_notes_block,
 };
-use crate::openai_chat::{format_diff_part, model_id, step_kind, text_parts};
-use crate::request::{PartitionedBlocks, encode_error, header, lifted_media, post};
+use crate::openai_chat::{model_id, step_kind};
+use crate::request::{PartitionedBlocks, encode_error, header, post};
 use crate::types;
-use crate::{json_text, opaque_budget, replay, untrusted};
+use crate::{json_text, opaque_budget, replay};
 
 use super::*;
+
+mod parts;
+use parts::{media, part_body, sourced_value, tool_result};
 
 /// Encode a request for the Responses API. Credentials are the caller's to add.
 pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeResponse {
@@ -29,7 +32,12 @@ pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeRes
     };
     let settings = &request["settings"];
     let tools = list(&request["tools"]);
-    let model = model_id(string(&request["modelRef"]));
+    let model_ref = string(&request["modelRef"]);
+    let provider_id = model_ref.split_once('/').map_or("", |(id, _)| id);
+    let model = model_id(model_ref);
+    let preservation = preservation_setting(settings);
+    let replay_reasoning =
+        preservation.unwrap_or_else(|| crate::xai::is_xai_target(provider_id, base));
     let custom_run_code = custom_tools::is_run_code_custom_active(settings, base, model, tools);
     let blocks = PartitionedBlocks::of(&request);
     let instructions = blocks
@@ -37,10 +45,11 @@ pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeRes
         .join("\n\n");
     let project_rules = blocks.stable(is_rules_block).join("\n\n");
     let session_notes = blocks.stable(is_session_notes_block).join("\n\n");
-    let (mut input, mut inline_indices) = match input_items(&request, &realm, custom_run_code) {
-        Ok(pair) => pair,
-        Err(message) => return encode_error(message),
-    };
+    let (mut input, mut inline_indices) =
+        match input_items(&request, &realm, custom_run_code, replay_reasoning) {
+            Ok(pair) => pair,
+            Err(message) => return encode_error(message),
+        };
     let conv_len = input.len();
     // The durable per-session notes ride as a raw user message (no wrapper tag, like the volatile
     // notes below) after the project rules and before the conversation steps, inserted first so the
@@ -187,7 +196,9 @@ pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeRes
     if let Some(store) = settings["store"].as_bool() {
         body["store"] = json!(store);
     }
-    if preserve(settings) {
+    if preservation == Some(true)
+        || (replay_reasoning && reasoning::enabled_or_replayed(settings, &body))
+    {
         body["include"] = json!(["reasoning.encrypted_content"]);
     }
     if let Some(id) = previous_response_id {
@@ -289,6 +300,7 @@ pub fn encode(request: &types::ModelRequest, base_url: &str) -> types::EncodeRes
             }
         }
     }
+    crate::xai::append_headers(&mut headers, provider_id, base, settings);
     post(url, accept, headers, body)
 }
 
@@ -444,96 +456,11 @@ fn text_content(kind: &str, text: impl AsRef<str>) -> Value {
     json!({ "type": kind, "text": text.as_ref() })
 }
 
-/// A text part's text, or a non-empty diff part's diff capped by [`format_diff_part`]; `None` for an empty
-/// diff or any other part.
-fn part_body(part: &Value) -> Option<String> {
-    if let Some(text) = part["text"].as_str() {
-        return Some(text.to_string());
-    }
-    part["diff"]
-        .as_str()
-        .filter(|diff| !diff.is_empty())
-        .map(format_diff_part)
-}
-
-/// `text`, a part's body, as a model reads it: as it is when the part has no source, and otherwise fenced when
-/// the source is untrusted, then followed by the source's numbered entry.
-fn sourced_value(part: &Value, text: String, next: &mut usize) -> String {
-    let source = &part["source"];
-    if !source.is_object() {
-        return text;
-    }
-    *next += 1;
-    // An untrusted part's fence stays in the text, not in the provider's metadata.
-    format!(
-        "{}\n\n{}",
-        untrusted::said(source, &text),
-        untrusted::numbered_entry(source, *next)
-    )
-}
-
-fn media(part: &Value) -> Result<Value, &'static str> {
-    let image = &part["image"];
-    let blob = &part["blob"];
-    let (media_type, uri, data) = if image.is_object() {
-        (string(&image["mediaType"]), "", string(&image["data"]))
-    } else {
-        (string(&blob["mediaType"]), string(&blob["uri"]), "")
-    };
-    let inline = || {
-        if !data.is_empty() {
-            Some(format!("data:{media_type};base64,{data}"))
-        } else {
-            None
-        }
-    };
-    let url = || {
-        inline()
-            .or_else(|| (!uri.is_empty()).then(|| uri.to_string()))
-            .ok_or("a media part has no data or URL")
-    };
-    if media_type.starts_with("image/") {
-        return Ok(json!({ "type": "input_image", "image_url": url()? }));
-    }
-    if media_type == "application/pdf" {
-        let mut file = json!({ "type": "input_file" });
-        let url = url()?;
-        file[if url.starts_with("data:") {
-            "file_data"
-        } else {
-            "file_url"
-        }] = json!(url);
-        if let Some(name) = blob["name"].as_str().filter(|name| !name.is_empty()) {
-            file["filename"] = json!(untrusted::unfenced(&part["source"], name));
-        }
-        return Ok(file);
-    }
-    if let Some(format) = match media_type {
-        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
-        "audio/mp3" | "audio/mpeg" => Some("mp3"),
-        _ => None,
-    } {
-        let data = if data.is_empty() {
-            uri.strip_prefix("data:")
-                .and_then(|uri| uri.split_once(";base64,"))
-                .map(|(_, data)| data)
-                .unwrap_or("")
-        } else {
-            data
-        };
-        if !data.is_empty() {
-            return Ok(
-                json!({ "type": "input_audio", "input_audio": { "data": data, "format": format } }),
-            );
-        }
-    }
-    Err("a media part has no form in the Responses API")
-}
-
 fn input_items(
     request: &Value,
     realm: &str,
     custom_run_code: bool,
+    replay_reasoning: bool,
 ) -> Result<(Vec<Value>, BTreeSet<usize>), &'static str> {
     let mut custom_call_ids = BTreeSet::<String>::new();
     let mut inline_indices = BTreeSet::<usize>::new();
@@ -609,7 +536,7 @@ fn input_items(
             let mut step_items = assistant_step_items(
                 step,
                 &kept_calls,
-                settings,
+                replay_reasoning,
                 realm,
                 &mut next_source,
                 custom_run_code,
@@ -646,7 +573,11 @@ pub fn encode_assistant_step_items(
     assistant_step_items(
         step,
         &calls,
-        settings,
+        preservation_setting(settings).unwrap_or_else(|| {
+            realm
+                .split_once('@')
+                .is_some_and(|(_, base)| crate::xai::is_xai_target("", base))
+        }),
         realm,
         &mut 0,
         custom_run_code,
@@ -664,7 +595,7 @@ pub fn encode_assistant_step_items(
 fn assistant_step_items(
     step: &Value,
     calls: &[&Value],
-    settings: &Value,
+    replay_reasoning: bool,
     realm: &str,
     next_source: &mut usize,
     custom_run_code: bool,
@@ -689,7 +620,7 @@ fn assistant_step_items(
                         continue;
                     }
                     if keep_opaque
-                        && preserve(settings)
+                        && replay_reasoning
                         && let Some(encrypted) =
                             context_mgmt::decode_opaque_encrypted_content(&bytes)
                     {
@@ -701,7 +632,7 @@ fn assistant_step_items(
                         }
                         step_items.push(json!({ "type": "reasoning", "encrypted_content": encrypted, "summary": summary }));
                     }
-                } else if preserve(settings) {
+                } else if replay_reasoning {
                     return Err("a reasoning part's opaque content isn't base64");
                 }
             }
@@ -752,64 +683,6 @@ fn flush_message(items: &mut Vec<Value>, role: &str, content: &mut Vec<Value>) {
     if !content.is_empty() {
         items.push(message(role, std::mem::take(content)));
     }
-}
-
-fn tool_result(
-    step: &Value,
-    tool_media: bool,
-    next_source: &mut usize,
-    items: &mut Vec<Value>,
-    lifted: &mut Vec<Value>,
-    is_custom: bool,
-) -> Result<(), &'static str> {
-    let id = string(&step["toolCallId"]);
-    let parts = list(&step["parts"]);
-    let plain = parts.iter().all(|part| {
-        (part["text"].is_string() || part["diff"].is_string()) && !part["source"].is_object()
-    });
-    let output = if plain {
-        json!(text_parts(step))
-    } else {
-        let mut output = Vec::new();
-        for part in parts {
-            if part["text"].is_string() || part["diff"].is_string() {
-                if let Some(body) = part_body(part) {
-                    output.push(text_content(
-                        "input_text",
-                        sourced_value(part, body, next_source),
-                    ));
-                }
-                continue;
-            }
-            let media = media(part)?;
-            if tool_media {
-                output.push(media);
-            } else {
-                let (label, stand_in) = lifted_media(part, id);
-                output.push(text_content("input_text", stand_in));
-                lifted.push(text_content("input_text", label));
-                lifted.push(media);
-            }
-        }
-        if !tool_media && output.iter().all(|part| part["type"] == "input_text") {
-            json!(
-                output
-                    .iter()
-                    .map(|part| string(&part["text"]))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        } else {
-            json!(output)
-        }
-    };
-    let kind = if is_custom {
-        "custom_tool_call_output"
-    } else {
-        "function_call_output"
-    };
-    items.push(json!({ "type": kind, "call_id": id, "output": output }));
-    Ok(())
 }
 
 // Legacy sealed reasoning uses URL-safe base64; a request's JSON uses the standard alphabet.

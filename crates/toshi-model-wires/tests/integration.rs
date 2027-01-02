@@ -13,6 +13,8 @@ use toshi_model_wires::{
 
 type Encode = fn(&ModelRequest, &str) -> EncodeResponse;
 
+mod xai;
+
 const WIRES: [(&str, Encode, &str); 5] = [
     (openai_chat::WIRE, openai_chat::encode, "openai/gpt-5.4"),
     (
